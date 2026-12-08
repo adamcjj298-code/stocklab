@@ -165,7 +165,7 @@ function updateRectButtons(){
  $('btnRect').textContent=rectMode?'✓ 手動框選中':'手動拖曳框';
  $('btnCandleRange').classList.toggle('active',candleRangeMode);
  if(rectMode)$('drawHint').textContent='在 K 線圖按住並拖曳，手動決定矩形大小。';
- else if(editRectMode)$('drawHint').textContent='拖曳矩形右側的藍色控制點，可向右延伸或縮短框選區間。';
+ else if(editRectMode)$('drawHint').textContent='拖曳矩形右側中間的藍色圓點；可延伸至最新 K 棒右側的空白區域。';
  else if(candleRangeMode)$('drawHint').textContent=firstCandleIndex===null?'請點選第一根（左側）K 棒。':'已選第一根 '+data[firstCandleIndex].time+'，請點選第二根（右側）K 棒。';
  else $('drawHint').textContent='依序點選左、右兩根 K 棒，自動吸附 K 棒；框內價格依上／下緣欄位計算。';
 }
@@ -176,13 +176,16 @@ function initRectangleTool(){
  rectCanvas.addEventListener('pointerdown',e=>{
   if(!rectMode&&!candleRangeMode&&!editRectMode)return;
   if(!data.length)return;
-  const pt=rectPoint(e);if(!pt)return;
-  e.preventDefault();
+  const bounds=rectCanvas.getBoundingClientRect();
+  const rawX=e.clientX-bounds.left,rawY=e.clientY-bounds.top;
   if(editRectMode){
-   const hit=findRectRightHandle(pt.x,pt.y);
-   if(!hit){$('drawHint').textContent='請拖曳矩形右側的藍色控制點。';return;}
+   e.preventDefault();
+   const hit=findRectRightHandle(rawX,rawY);
+   if(!hit){$('drawHint').textContent='請拖曳矩形右側的藍色控制點（藍色圓點）。';return;}
    editingRect=hit;rectCanvas.setPointerCapture(e.pointerId);return;
   }
+  const pt=rectPoint(e);if(!pt)return;
+  e.preventDefault();
   if(candleRangeMode){
    const idx=nearestCandleIndex(pt.x);
    if(idx===null)return;
@@ -198,7 +201,7 @@ function initRectangleTool(){
     let bottom=Math.min(...slice.map(d=>Number(d[bottomKey])));
     if(!Number.isFinite(top)||!Number.isFinite(bottom))return;
     if(top<=bottom){$('drawHint').textContent='目前上下緣欄位產生的價格範圍無效，請調整欄位。';firstCandleIndex=null;updateRectButtons();return;}
-    rects.push({t1:data[a].time,p1:top,t2:data[b].time,p2:bottom,topField:topKey,bottomField:bottomKey,fromIndex:a,toIndex:b});
+    rects.push({t1:data[a].time,p1:top,t2:data[b].time,p2:bottom,topField:topKey,bottomField:bottomKey,fromIndex:a,toIndex:b,extensionBars:0});
     firstCandleIndex=null;saveRectangles();updateRectButtons();drawRectangles();
    }
    return;
@@ -207,13 +210,23 @@ function initRectangleTool(){
   rectDraft={a:pt,b:pt};drawRectangles();
  });
  rectCanvas.addEventListener('pointermove',e=>{
-  const pt=rectPoint(e);if(!pt)return;
   if(editingRect){
-   const idx=nearestCandleIndex(pt.x);if(idx===null)return;
+   e.preventDefault();
+   const bounds=rectCanvas.getBoundingClientRect();
+   const x=Math.max(0,Math.min(rectCanvas.clientWidth-58,e.clientX-bounds.left));
+   const logical=charts.priceChart.timeScale().coordinateToLogical(x);
+   if(logical==null)return;
+   const idx=Math.round(logical);
    const r=rects[editingRect.index];
-   if(editingRect.end==='t2')r.t2=data[idx].time;else r.t1=data[idx].time;
+   if(editingRect.end==='t2'){
+    if(idx>=data.length-1){r.t2=data[data.length-1].time;r.extensionBars=Math.max(0,idx-(data.length-1));}
+    else {const safe=Math.max(0,idx);r.t2=data[safe].time;r.extensionBars=0;}
+   }else{
+    const safe=Math.max(0,Math.min(data.length-1,idx));r.t1=data[safe].time;
+   }
    drawRectangles();return;
   }
+  const pt=rectPoint(e);if(!pt)return;
   if(!rectDraft)return;rectDraft.b=pt;drawRectangles();
  });
  const finish=e=>{
@@ -221,7 +234,7 @@ function initRectangleTool(){
   if(!rectDraft)return;const pt=rectPoint(e);if(pt)rectDraft.b=pt;
   const d=rectDraft;rectDraft=null;
   if(d.a.time!==d.b.time&&Math.abs(d.a.price-d.b.price)>0.000001){
-   rects.push({t1:d.a.time,p1:d.a.price,t2:d.b.time,p2:d.b.price});
+   rects.push({t1:d.a.time,p1:d.a.price,t2:d.b.time,p2:d.b.price,extensionBars:0});
    saveRectangles();
   }
   drawRectangles();updateRectButtons();
@@ -229,12 +242,12 @@ function initRectangleTool(){
  rectCanvas.addEventListener('pointerup',finish);
  rectCanvas.addEventListener('pointercancel',finish);
  $('btnCandleRange').addEventListener('click',()=>{
-  candleRangeMode=!candleRangeMode;firstCandleIndex=null;rectMode=false;
+  candleRangeMode=!candleRangeMode;firstCandleIndex=null;rectMode=false;editRectMode=false;$('btnExtendRect').classList.remove('active');$('btnExtendRect').textContent='延伸框框';
   rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode||editRectMode);
   updateRectButtons();drawRectangles();
  });
  $('btnRect').addEventListener('click',()=>{
-  rectMode=!rectMode;candleRangeMode=false;firstCandleIndex=null;
+  rectMode=!rectMode;candleRangeMode=false;firstCandleIndex=null;editRectMode=false;$('btnExtendRect').classList.remove('active');$('btnExtendRect').textContent='延伸框框';
   rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode||editRectMode);
   updateRectButtons();drawRectangles();
  });
@@ -277,9 +290,10 @@ function findRectRightHandle(x,y){
   const r=rects[i],x1=ts.timeToCoordinate(r.t1),x2=ts.timeToCoordinate(r.t2);
   const y1=series.candle.priceToCoordinate(r.p1),y2=series.candle.priceToCoordinate(r.p2);
   if([x1,x2,y1,y2].some(v=>v==null))continue;
-  const right=Math.max(x1,x2),top=Math.min(y1,y2),bottom=Math.max(y1,y2);
-  if(Math.abs(x-right)<=20 && y>=top-12 && y<=bottom+12)
-   return {index:i,end:x2>=x1?'t2':'t1'};
+  const spacing=ts.options().barSpacing||6;
+  const projectedX2=x2+(Number(r.extensionBars)||0)*spacing;
+  const right=Math.max(x1,projectedX2),top=Math.min(y1,y2),bottom=Math.max(y1,y2);
+  if(Math.abs(x-right)<=28 && y>=top-18 && y<=bottom+18)return {index:i,end:projectedX2>=x1?'t2':'t1'};
  }
  return null;
 }
@@ -292,7 +306,9 @@ function drawRectangles(){
  const ts=charts.priceChart.timeScale();
  const paint=(obj,preview=false)=>{
   if(!obj)return;
-  const x1=ts.timeToCoordinate(obj.t1??obj.a?.time),x2=ts.timeToCoordinate(obj.t2??obj.b?.time);
+  const x1=ts.timeToCoordinate(obj.t1??obj.a?.time),baseX2=ts.timeToCoordinate(obj.t2??obj.b?.time);
+  const spacing=ts.options().barSpacing||6;
+  const x2=baseX2==null?null:baseX2+(Number(obj.extensionBars)||0)*spacing;
   const y1=series.candle.priceToCoordinate(obj.p1??obj.a?.price),y2=series.candle.priceToCoordinate(obj.p2??obj.b?.price);
   if(x1==null||x2==null||y1==null||y2==null)return;
   const left=Math.min(x1,x2),top=Math.min(y1,y2),rw=Math.abs(x2-x1),rh=Math.abs(y2-y1);
@@ -308,7 +324,7 @@ function drawRectangles(){
   rectCtx.fillStyle='rgba(8,14,25,.86)';rectCtx.fillRect(left,Math.max(0,top-19),tw,17);
   rectCtx.fillStyle='#e9f0fa';rectCtx.fillText(label,left+5,Math.max(12,top-7));
   if(!preview){
-   const right=Math.max(x1,x2),mid=(top+Math.min(h-ts.height(),top+rh))/2;
+   const right=Math.max(x1,x2),mid=top+rh/2;
    rectCtx.fillStyle='#6cb8ff';rectCtx.strokeStyle='#e9f0fa';rectCtx.lineWidth=1.5;
    rectCtx.beginPath();rectCtx.arc(right,mid,6,0,Math.PI*2);rectCtx.fill();rectCtx.stroke();
   }
