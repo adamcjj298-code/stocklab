@@ -113,7 +113,7 @@ button{white-space:nowrap}
   <label class="drawfield">下緣欄位
    <select id="rectBottomField"><option value="low" selected>最低價 Low</option><option value="open">開盤價 Open</option><option value="close">收盤價 Close</option><option value="high">最高價 High</option></select>
   </label>
-  <button id="btnRect" type="button">手動拖曳框</button><button id="btnUndoRect" type="button">復原上一框</button><button id="btnClearRect" type="button">清除全部</button>
+  <button id="btnRect" type="button">手動拖曳框</button><button id="btnExtendRect" type="button">延伸框框</button><button id="btnUndoRect" type="button">復原上一框</button><button id="btnClearRect" type="button">清除全部</button>
   <span id="drawHint">依序點選左、右兩根 K 棒，自動吸附 K 棒；框內價格依上／下緣欄位計算。</span>
  </div><div id="priceChart" class="chart"></div></section>
   <section class="panel"><div class="charthead"><strong>成交量</strong><span class="hint">依當日漲跌著色</span></div><div id="volumeChart" class="subchart"></div></section>
@@ -134,7 +134,7 @@ button{white-space:nowrap}
 <footer>重要限制：API 服務可用性、跨來源政策、配額與資料延遲由資料供應商決定。台股 FinMind 介接採公開資料端點，若要求 Token／遇到配額限制，請改匯入 CSV 或設定自己的 API Token。Yahoo Finance 非官方公開 API，端點可能變更或限制瀏覽器存取。成交量單位依來源原始欄位；本工具不執行下單，也不構成投資建議。台股慣例：紅漲綠跌；美股慣例：綠漲紅跌，工具預設依市場切換。</footer>
 </main>
 <script>
-const $=id=>document.getElementById(id);let data=[],watch=[],charts={},series={},chartKind='candle',currentSymbol='';let rects=[],rectDraft=null,rectMode=false,rectCanvas=null,rectCtx=null,candleRangeMode=false,firstCandleIndex=null;
+const $=id=>document.getElementById(id);let data=[],watch=[],charts={},series={},chartKind='candle',currentSymbol='';let rects=[],rectDraft=null,rectMode=false,rectCanvas=null,rectCtx=null,candleRangeMode=false,firstCandleIndex=null,editRectMode=false,editingRect=null;
 const fmt=(v,d=2)=>Number(v).toLocaleString('zh-TW',{maximumFractionDigits:d});
 const upColor='#ef5350',downColor='#20b69b';
 const market=$('market');
@@ -165,6 +165,7 @@ function updateRectButtons(){
  $('btnRect').textContent=rectMode?'✓ 手動框選中':'手動拖曳框';
  $('btnCandleRange').classList.toggle('active',candleRangeMode);
  if(rectMode)$('drawHint').textContent='在 K 線圖按住並拖曳，手動決定矩形大小。';
+ else if(editRectMode)$('drawHint').textContent='拖曳矩形右側的藍色控制點，可向右延伸或縮短框選區間。';
  else if(candleRangeMode)$('drawHint').textContent=firstCandleIndex===null?'請點選第一根（左側）K 棒。':'已選第一根 '+data[firstCandleIndex].time+'，請點選第二根（右側）K 棒。';
  else $('drawHint').textContent='依序點選左、右兩根 K 棒，自動吸附 K 棒；框內價格依上／下緣欄位計算。';
 }
@@ -173,10 +174,15 @@ function initRectangleTool(){
  rectCanvas=document.createElement('canvas');rectCanvas.id='rectOverlay';rectCanvas.setAttribute('aria-label','K線矩形框選圖層');host.appendChild(rectCanvas);
  rectCtx=rectCanvas.getContext('2d');
  rectCanvas.addEventListener('pointerdown',e=>{
-  if(!rectMode&&!candleRangeMode)return;
+  if(!rectMode&&!candleRangeMode&&!editRectMode)return;
   if(!data.length)return;
   const pt=rectPoint(e);if(!pt)return;
   e.preventDefault();
+  if(editRectMode){
+   const hit=findRectRightHandle(pt.x,pt.y);
+   if(!hit){$('drawHint').textContent='請拖曳矩形右側的藍色控制點。';return;}
+   editingRect=hit;rectCanvas.setPointerCapture(e.pointerId);return;
+  }
   if(candleRangeMode){
    const idx=nearestCandleIndex(pt.x);
    if(idx===null)return;
@@ -201,9 +207,17 @@ function initRectangleTool(){
   rectDraft={a:pt,b:pt};drawRectangles();
  });
  rectCanvas.addEventListener('pointermove',e=>{
-  if(!rectDraft)return;const pt=rectPoint(e);if(!pt)return;rectDraft.b=pt;drawRectangles();
+  const pt=rectPoint(e);if(!pt)return;
+  if(editingRect){
+   const idx=nearestCandleIndex(pt.x);if(idx===null)return;
+   const r=rects[editingRect.index];
+   if(editingRect.end==='t2')r.t2=data[idx].time;else r.t1=data[idx].time;
+   drawRectangles();return;
+  }
+  if(!rectDraft)return;rectDraft.b=pt;drawRectangles();
  });
  const finish=e=>{
+  if(editingRect){editingRect=null;saveRectangles();drawRectangles();return;}
   if(!rectDraft)return;const pt=rectPoint(e);if(pt)rectDraft.b=pt;
   const d=rectDraft;rectDraft=null;
   if(d.a.time!==d.b.time&&Math.abs(d.a.price-d.b.price)>0.000001){
@@ -216,19 +230,26 @@ function initRectangleTool(){
  rectCanvas.addEventListener('pointercancel',finish);
  $('btnCandleRange').addEventListener('click',()=>{
   candleRangeMode=!candleRangeMode;firstCandleIndex=null;rectMode=false;
-  rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode);
+  rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode||editRectMode);
   updateRectButtons();drawRectangles();
  });
  $('btnRect').addEventListener('click',()=>{
   rectMode=!rectMode;candleRangeMode=false;firstCandleIndex=null;
-  rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode);
+  rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode||editRectMode);
+  updateRectButtons();drawRectangles();
+ });
+ $('btnExtendRect').addEventListener('click',()=>{
+  editRectMode=!editRectMode;rectMode=false;candleRangeMode=false;firstCandleIndex=null;editingRect=null;
+  rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode||editRectMode);
+  $('btnExtendRect').classList.toggle('active',editRectMode);
+  $('btnExtendRect').textContent=editRectMode?'✓ 延伸框框中':'延伸框框';
   updateRectButtons();drawRectangles();
  });
  $('btnUndoRect').addEventListener('click',()=>{rects.pop();saveRectangles();drawRectangles()});
  $('btnClearRect').addEventListener('click',()=>{if(!rects.length)return;if(confirm('確定清除這檔股票的所有矩形框？')){rects=[];saveRectangles();drawRectangles()}});
  $('rectTopField').addEventListener('change',()=>{firstCandleIndex=null;updateRectButtons()});
  $('rectBottomField').addEventListener('change',()=>{firstCandleIndex=null;updateRectButtons()});
- rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode);
+ rectCanvas.classList.toggle('drawing',rectMode||candleRangeMode||editRectMode);
  updateRectButtons();
 }
 function nearestCandleIndex(x){
@@ -249,6 +270,20 @@ function rectPoint(e){
  if(time==null||price==null||!Number.isFinite(price))return null;
  return {time,price,x};
 }
+
+function findRectRightHandle(x,y){
+ const ts=charts.priceChart.timeScale();
+ for(let i=rects.length-1;i>=0;i--){
+  const r=rects[i],x1=ts.timeToCoordinate(r.t1),x2=ts.timeToCoordinate(r.t2);
+  const y1=series.candle.priceToCoordinate(r.p1),y2=series.candle.priceToCoordinate(r.p2);
+  if([x1,x2,y1,y2].some(v=>v==null))continue;
+  const right=Math.max(x1,x2),top=Math.min(y1,y2),bottom=Math.max(y1,y2);
+  if(Math.abs(x-right)<=20 && y>=top-12 && y<=bottom+12)
+   return {index:i,end:x2>=x1?'t2':'t1'};
+ }
+ return null;
+}
+
 function drawRectangles(){
  if(!rectCanvas||!rectCtx||!charts.priceChart||!series.candle)return;
  const host=$('priceChart'),w=host.clientWidth,h=host.clientHeight,dpr=window.devicePixelRatio||1;
@@ -272,6 +307,11 @@ function drawRectangles(){
   const tw=rectCtx.measureText(label).width+10;
   rectCtx.fillStyle='rgba(8,14,25,.86)';rectCtx.fillRect(left,Math.max(0,top-19),tw,17);
   rectCtx.fillStyle='#e9f0fa';rectCtx.fillText(label,left+5,Math.max(12,top-7));
+  if(!preview){
+   const right=Math.max(x1,x2),mid=(top+Math.min(h-ts.height(),top+rh))/2;
+   rectCtx.fillStyle='#6cb8ff';rectCtx.strokeStyle='#e9f0fa';rectCtx.lineWidth=1.5;
+   rectCtx.beginPath();rectCtx.arc(right,mid,6,0,Math.PI*2);rectCtx.fill();rectCtx.stroke();
+  }
   rectCtx.restore();
  };
  if(candleRangeMode&&firstCandleIndex!==null){
