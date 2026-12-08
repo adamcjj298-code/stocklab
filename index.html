@@ -21,7 +21,7 @@ input,select,button{background:var(--panel2);border:1px solid #354b68;color:var(
 footer{font-size:11px;color:var(--muted);line-height:1.7;padding:5px 2px}
 @media(max-width:900px){.layout{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(3,1fr)}}@media(max-width:560px){main{padding:10px}.metrics{grid-template-columns:repeat(2,1fr)}.chart{height:350px}.twocol{grid-template-columns:1fr}header{align-items:flex-start;flex-direction:column}}
 
-/* V2.1 Mobile-first refinements */
+/* V2.2 Mobile Drawing-first refinements */
 html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
 button,select,input{min-height:42px;touch-action:manipulation}
 button{white-space:nowrap}
@@ -68,9 +68,19 @@ button{white-space:nowrap}
   .legend{gap:6px}
 }
 
+
+.drawtools{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin:0 0 8px}
+.drawtools button{font-size:12px;padding:7px 10px;min-height:34px}
+.drawtools button.active{background:#205987;border-color:#6cb8ff;color:#fff}
+#drawHint{font-size:11px;color:var(--muted)}
+#priceChart{position:relative}
+#rectOverlay{position:absolute;inset:0;width:100%;height:100%;z-index:30;pointer-events:none}
+#rectOverlay.drawing{pointer-events:auto;touch-action:none;cursor:crosshair}
+@media(max-width:700px){.drawtools{gap:5px}.drawtools button{font-size:11px;padding:6px 8px}.drawtools #drawHint{flex-basis:100%}}
+
 </style></head>
 <body><main>
-<header><div><h1><span class="brand">StockLab</span>｜市場研究工作台 <span class="muted">V2.1 Mobile</span></h1><div class="hint">Technical Research Terminal · TW / US / ETF</div></div><div class="hint">台股／台灣 ETF 紅漲綠跌｜美股／美國 ETF 綠漲紅跌</div></header>
+<header><div><h1><span class="brand">StockLab</span>｜市場研究工作台 <span class="muted">V2.2 Mobile Drawing</span></h1><div class="hint">Technical Research Terminal · TW / US / ETF</div></div><div class="hint">台股／台灣 ETF 紅漲綠跌｜美股／美國 ETF 綠漲紅跌</div></header>
 
 <section class="panel">
  <div class="toolbar">
@@ -95,7 +105,7 @@ button{white-space:nowrap}
 
 <div class="layout">
  <div>
-  <section class="panel chartpanel"><div class="charthead"><strong>價格走勢／均線</strong><div class="legend"><span><i style="background:#f2c66d"></i>MA5</span><span><i style="background:#6cb8ff"></i>MA20</span><span><i style="background:#b69aff"></i>MA60</span></div></div><div id="priceChart" class="chart"></div></section>
+  <section class="panel chartpanel"><div class="charthead"><strong>價格走勢／均線</strong><div class="legend"><span><i style="background:#f2c66d"></i>MA5</span><span><i style="background:#6cb8ff"></i>MA20</span><span><i style="background:#b69aff"></i>MA60</span></div></div><div class="drawtools"><button id="btnRect" type="button">▱ 框選區域</button><button id="btnUndoRect" type="button">復原上一框</button><button id="btnClearRect" type="button">清除全部</button><span id="drawHint">可在 K 線圖拖曳畫出價格／時間區間</span></div><div id="priceChart" class="chart"></div></section>
   <section class="panel"><div class="charthead"><strong>成交量</strong><span class="hint">依當日漲跌著色</span></div><div id="volumeChart" class="subchart"></div></section>
   <section class="panel"><div class="charthead"><strong>技術指標</strong><span class="hint">RSI(14)｜MACD(12,26,9)</span></div><div id="rsiChart" class="subchart"></div><div style="height:12px"></div><div id="macdChart" class="subchart"></div></section>
  </div>
@@ -114,7 +124,7 @@ button{white-space:nowrap}
 <footer>重要限制：API 服務可用性、跨來源政策、配額與資料延遲由資料供應商決定。台股 FinMind 介接採公開資料端點，若要求 Token／遇到配額限制，請改匯入 CSV 或設定自己的 API Token。Yahoo Finance 非官方公開 API，端點可能變更或限制瀏覽器存取。成交量單位依來源原始欄位；本工具不執行下單，也不構成投資建議。台股慣例：紅漲綠跌；美股慣例：綠漲紅跌，工具預設依市場切換。</footer>
 </main>
 <script>
-const $=id=>document.getElementById(id);let data=[],watch=[],charts={},series={},chartKind='candle',currentSymbol='';
+const $=id=>document.getElementById(id);let data=[],watch=[],charts={},series={},chartKind='candle',currentSymbol='';let rects=[],rectDraft=null,rectMode=false,rectCanvas=null,rectCtx=null;
 const fmt=(v,d=2)=>Number(v).toLocaleString('zh-TW',{maximumFractionDigits:d});
 const upColor='#ef5350',downColor='#20b69b';
 const market=$('market');
@@ -132,8 +142,86 @@ function createCharts(){
  series.macd=charts.macdChart.addLineSeries({color:'#6cb8ff',lineWidth:1});series.signal=charts.macdChart.addLineSeries({color:'#f2c66d',lineWidth:1});series.hist=charts.macdChart.addHistogramSeries();
  series.bbMid=charts.bbChart.addLineSeries({color:'#f2c66d',lineWidth:1});series.bbUp=charts.bbChart.addLineSeries({color:'#6cb8ff',lineWidth:1});series.bbLow=charts.bbChart.addLineSeries({color:'#b69aff',lineWidth:1});
  const main=charts.priceChart;for(const [id,c] of Object.entries(charts)){if(id!=='priceChart')main.timeScale().subscribeVisibleLogicalRangeChange(r=>{if(r)c.timeScale().setVisibleLogicalRange(r)})}
- new ResizeObserver(()=>Object.entries(charts).forEach(([id,c])=>c.applyOptions({width:$(id).clientWidth}))).observe(document.body);
+ new ResizeObserver(()=>{Object.entries(charts).forEach(([id,c])=>c.applyOptions({width:$(id).clientWidth}));drawRectangles()}).observe(document.body);
+ initRectangleTool();
+ charts.priceChart.timeScale().subscribeVisibleLogicalRangeChange(()=>drawRectangles());
 }
+
+function rectStorageKey(){return `stocklab_rectangles_${market.value}_${currentSymbol||$('ticker').value.trim()}`}
+function loadRectangles(){try{rects=JSON.parse(localStorage.getItem(rectStorageKey())||'[]');if(!Array.isArray(rects))rects=[]}catch(e){rects=[]}drawRectangles();updateRectButtons()}
+function saveRectangles(){try{localStorage.setItem(rectStorageKey(),JSON.stringify(rects))}catch(e){}}
+function updateRectButtons(){
+ $('btnRect').classList.toggle('active',rectMode);
+ $('btnRect').textContent=rectMode?'✓ 正在框選（點此結束）':'▱ 框選區域';
+ $('drawHint').textContent=rectMode?'在 K 線區域按住並拖曳；放開即可完成矩形':'可在 K 線圖拖曳畫出價格／時間區間';
+}
+function initRectangleTool(){
+ const host=$('priceChart');
+ rectCanvas=document.createElement('canvas');rectCanvas.id='rectOverlay';rectCanvas.setAttribute('aria-label','K線矩形框選圖層');host.appendChild(rectCanvas);
+ rectCtx=rectCanvas.getContext('2d');
+ rectCanvas.addEventListener('pointerdown',e=>{
+  if(!rectMode||!data.length)return;
+  const pt=rectPoint(e);if(!pt)return;
+  e.preventDefault();rectCanvas.setPointerCapture(e.pointerId);
+  rectDraft={a:pt,b:pt};drawRectangles();
+ });
+ rectCanvas.addEventListener('pointermove',e=>{
+  if(!rectDraft)return;const pt=rectPoint(e);if(!pt)return;rectDraft.b=pt;drawRectangles();
+ });
+ const finish=e=>{
+  if(!rectDraft)return;const pt=rectPoint(e);if(pt)rectDraft.b=pt;
+  const d=rectDraft;rectDraft=null;
+  if(d.a.time!==d.b.time&&Math.abs(d.a.price-d.b.price)>0.000001){
+   rects.push({t1:d.a.time,p1:d.a.price,t2:d.b.time,p2:d.b.price});
+   saveRectangles();
+  }
+  drawRectangles();updateRectButtons();
+ };
+ rectCanvas.addEventListener('pointerup',finish);
+ rectCanvas.addEventListener('pointercancel',finish);
+ $('btnRect').addEventListener('click',()=>{rectMode=!rectMode;rectDraft=null;rectCanvas.classList.toggle('drawing',rectMode);updateRectButtons();drawRectangles()});
+ $('btnUndoRect').addEventListener('click',()=>{rects.pop();saveRectangles();drawRectangles()});
+ $('btnClearRect').addEventListener('click',()=>{if(!rects.length)return;if(confirm('確定清除這檔股票的所有矩形框？')){rects=[];saveRectangles();drawRectangles()}});
+ updateRectButtons();
+}
+function rectPoint(e){
+ const r=rectCanvas.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;
+ const w=r.width,h=r.height,ts=charts.priceChart.timeScale();
+ // Exclude the right price scale and bottom time axis from drawing.
+ if(x<0||x>w-58||y<0||y>h-ts.height()-2)return null;
+ const time=ts.coordinateToTime(x),price=series.candle.coordinateToPrice(y);
+ if(time==null||price==null||!Number.isFinite(price))return null;
+ return {time,price};
+}
+function drawRectangles(){
+ if(!rectCanvas||!rectCtx||!charts.priceChart||!series.candle)return;
+ const host=$('priceChart'),w=host.clientWidth,h=host.clientHeight,dpr=window.devicePixelRatio||1;
+ if(rectCanvas.width!==Math.round(w*dpr)||rectCanvas.height!==Math.round(h*dpr)){rectCanvas.width=Math.round(w*dpr);rectCanvas.height=Math.round(h*dpr);rectCanvas.style.width=w+'px';rectCanvas.style.height=h+'px'}
+ rectCtx.setTransform(dpr,0,0,dpr,0,0);rectCtx.clearRect(0,0,w,h);
+ const ts=charts.priceChart.timeScale();
+ const paint=(obj,preview=false)=>{
+  if(!obj)return;
+  const x1=ts.timeToCoordinate(obj.t1??obj.a?.time),x2=ts.timeToCoordinate(obj.t2??obj.b?.time);
+  const y1=series.candle.priceToCoordinate(obj.p1??obj.a?.price),y2=series.candle.priceToCoordinate(obj.p2??obj.b?.price);
+  if(x1==null||x2==null||y1==null||y2==null)return;
+  const left=Math.min(x1,x2),top=Math.min(y1,y2),rw=Math.abs(x2-x1),rh=Math.abs(y2-y1);
+  if(left>w-58||left+rw<0||top>h-ts.height()||top+rh<0)return;
+  rectCtx.save();rectCtx.fillStyle=preview?'rgba(108,184,255,.12)':'rgba(108,184,255,.13)';
+  rectCtx.strokeStyle=preview?'#ffd166':'#6cb8ff';rectCtx.lineWidth=1.5;
+  if(preview)rectCtx.setLineDash([5,4]);
+  rectCtx.fillRect(left,top,rw,rh);rectCtx.strokeRect(left,top,rw,rh);
+  rectCtx.setLineDash([]);rectCtx.font='11px system-ui';rectCtx.fillStyle='#dcecff';
+  const hi=Math.max(obj.p1??obj.a.price,obj.p2??obj.b.price),lo=Math.min(obj.p1??obj.a.price,obj.p2??obj.b.price);
+  const label=`${hi.toFixed(2)} – ${lo.toFixed(2)}`;
+  const tw=rectCtx.measureText(label).width+10;
+  rectCtx.fillStyle='rgba(8,14,25,.86)';rectCtx.fillRect(left,Math.max(0,top-19),tw,17);
+  rectCtx.fillStyle='#e9f0fa';rectCtx.fillText(label,left+5,Math.max(12,top-7));
+  rectCtx.restore();
+ };
+ rects.forEach(r=>paint(r,false));
+ if(rectDraft)paint({a:rectDraft.a,b:rectDraft.b},true);
+}
+
 function sma(arr,n,key='close'){return arr.map((x,i)=>i<n-1?null:{time:x.time,value:arr.slice(i-n+1,i+1).reduce((s,z)=>s+z[key],0)/n}).filter(Boolean)}
 function rsiCalc(a,n=14){let out=[];for(let i=n;i<a.length;i++){let g=0,l=0;for(let j=i-n+1;j<=i;j++){let d=a[j].close-a[j-1].close;if(d>0)g+=d;else l-=d}out.push({time:a[i].time,value:l===0?100:100-100/(1+g/l)})}return out}
 function ema(values,n){let k=2/(n+1),out=[],prev=values[0].value;values.forEach((v,i)=>{prev=i? v.value*k+prev*(1-k):v.value;out.push({time:v.time,value:prev})});return out}
@@ -147,7 +235,7 @@ function render(){
  series.vol.setData(data.map((d,i)=>({time:d.time,value:d.volume,color:i&&d.close>=data[i-1].close?changeColor(1):changeColor(-1)})));
  let r=rsiCalc(data),mc=macdCalc(data),bb=bbCalc(data);series.rsi.setData(r);series.macd.setData(mc.m);series.signal.setData(mc.s);series.hist.setData(mc.h.map(z=>({time:z.time,value:z.value,color:z.value>=0?(colors()==='tw'?upColor:downColor):(colors()==='tw'?downColor:upColor)})));
  series.bbMid.setData(bb.mid);series.bbUp.setData(bb.hi);series.bbLow.setData(bb.lo);
- Object.values(charts).forEach(c=>c.timeScale().fitContent());
+ Object.values(charts).forEach(c=>c.timeScale().fitContent());drawRectangles();
  $('qPrice').textContent=fmt(x.close);$('qChange').textContent=`${delta>=0?'+':''}${fmt(delta)} (${pct.toFixed(2)}%)`;$('qChange').className='change';$('qChange').style.color=delta===0?'#e9f0fa':changeColor(delta);
  $('qDate').textContent=`資料日期：${x.time}｜${data.length} 筆交易資料`;$('mOpen').textContent=fmt(x.open);$('mHigh').textContent=fmt(x.high);$('mLow').textContent=fmt(x.low);$('mVol').textContent=fmt(x.volume,0);
  let m20=sma(data,20).at(-1)?.value,rv=r.at(-1)?.value;$('mMa20').textContent=m20?fmt(m20):'—';$('mRsi').textContent=rv?rv.toFixed(1):'—';
@@ -177,13 +265,13 @@ function yahooSymbol(id){return id.toUpperCase()}
 async function load(){
  let id=$('ticker').value.trim();if(!id)throw Error('請輸入股票代碼');$('status').textContent='行情資料載入中…';
  data=(market.value==='US'||market.value==='USETF')?await fetchYahoo(yahooSymbol(id)):await fetchFinmind(id);
- currentSymbol=id;let name=id+(market.value==='US'?'｜美股':market.value==='USETF'?'｜美國 ETF':market.value==='TWO'?'｜台股上櫃':market.value==='TWETF'?'｜台灣 ETF':'｜台股上市');$('qName').textContent=name;render();$('status').textContent=`載入成功：${name}；${data.length} 筆歷史資料。`;
+ currentSymbol=id;loadRectangles();let name=id+(market.value==='US'?'｜美股':market.value==='USETF'?'｜美國 ETF':market.value==='TWO'?'｜台股上櫃':market.value==='TWETF'?'｜台灣 ETF':'｜台股上市');$('qName').textContent=name;render();$('status').textContent=`載入成功：${name}；${data.length} 筆歷史資料。`;
 }
 function csvParse(txt){let lines=txt.trim().split(/\r?\n/),h=lines[0].split(',').map(x=>x.trim().toLowerCase());let aliases={time:['date','time','日期'],open:['open','開盤','開盤價'],high:['high','最高','最高價'],low:['low','最低','最低價'],close:['close','收盤','收盤價'],volume:['volume','成交量','trading_volume']};let ix={};for(let k in aliases)ix[k]=h.findIndex(x=>aliases[k].includes(x));if(Object.values(ix).some(x=>x<0))throw Error('CSV 需包含 date/open/high/low/close/volume 欄位');return lines.slice(1).map(l=>{let a=l.split(',').map(x=>x.trim().replace(/^"|"$/g,''));return {time:a[ix.time].replaceAll('/','-'),open:+a[ix.open],high:+a[ix.high],low:+a[ix.low],close:+a[ix.close],volume:+a[ix.volume]||0}}).filter(d=>d.time&&[d.open,d.high,d.low,d.close].every(Number.isFinite))}
 $('load').onclick=()=>load().catch(e=>$('status').textContent='載入失敗：'+e.message+'。可改用 CSV。');
 document.querySelectorAll('[data-type]').forEach(b=>b.onclick=()=>{chartKind=b.dataset.type;document.querySelectorAll('[data-type]').forEach(x=>x.classList.toggle('active',x===b));if(data.length){series.candle.applyOptions({visible:chartKind==='candle'});series.line.applyOptions({visible:chartKind==='line'})}});
 market.onchange=()=>{$('ticker').value=market.value==='US'?'AAPL':market.value==='USETF'?'SPY':market.value==='TWETF'?'0050':'2330'};
-$('csv').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{data=csvParse(await f.text());currentSymbol='CSV';render();$('status').textContent=`CSV 匯入成功：${f.name}`}catch(err){$('status').textContent='CSV 匯入失敗：'+err.message}};
+$('csv').onchange=async e=>{let f=e.target.files[0];if(!f)return;try{data=csvParse(await f.text());currentSymbol='CSV';loadRectangles();render();$('status').textContent=`CSV 匯入成功：${f.name}`}catch(err){$('status').textContent='CSV 匯入失敗：'+err.message}};
 $('export').onclick=()=>{if(!data.length)return alert('目前沒有資料');let csv='date,open,high,low,close,volume\n'+data.map(d=>[d.time,d.open,d.high,d.low,d.close,d.volume].join(',')).join('\n');let a=document.createElement('a');a.href=URL.createObjectURL(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}));a.download=`${currentSymbol||'stock'}_history.csv`;a.click();URL.revokeObjectURL(a.href)};
 $('addWatch').onclick=()=>{if(!currentSymbol)return;let key=market.value+':'+currentSymbol;if(!watch.includes(key))watch.push(key);renderWatch()};
 function renderWatch(){$('watchlist').innerHTML=watch.map(w=>`<div class="watchrow" data-key="${w}"><span>${w.split(':')[1]} <small>${w.split(':')[0]}</small></span><small>載入</small></div>`).join('')||'<p class="hint">尚未加入自選。</p>';document.querySelectorAll('.watchrow').forEach(el=>el.onclick=()=>{let [m,t]=el.dataset.key.split(':');market.value=m;$('ticker').value=t;load().catch(e=>$('status').textContent=e.message)})}
